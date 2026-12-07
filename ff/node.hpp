@@ -543,7 +543,7 @@ private:
     bool              myinbuffer;
     bool              skip1pop;
 #ifdef DFF_ENABLED
-    bool _skipallpop;
+    bool _skipallpop = false;
 #endif
 
     bool              in_active;    // allows to disable/enable input tasks receiving   
