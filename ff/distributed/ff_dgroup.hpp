@@ -35,6 +35,7 @@
 #include <ff/distributed/ff_dsenderMTCL.hpp>
 #include <ff/distributed/ff_dadapters.hpp>
 
+#include <algorithm>
 #include <list>
 #include <numeric>
 
@@ -198,11 +199,23 @@ class dGroup : public ff::ff_farm {
         }
     }
 
+    // A node whose input channels are all feedback channels is a source of the logical graph: it
+    // must be activated once with nullptr, as ff_a2a::skipfirstpop does when the all-to-all is run
+    // locally as the first stage. Inside a group the all-to-all runs with skip_init, so set it on the
+    // wrapper here.
+    static inline ff_node* skipFirstPopIfFeedbackOnly(ff_node* wrapper, const IngressChannels_t& inputs) {
+        const bool feedbackOnly = !inputs.empty() &&
+            std::all_of(inputs.begin(), inputs.end(),
+                        [](const auto& channel) { return std::get<1>(channel) == ChannelType::FBK; });
+        if (feedbackOnly) wrapper->skipfirstpop(true);
+        return wrapper;
+    }
+
     static inline ff_node* buildWrapperCollector(ff_node* n, IngressChannels_t& channels, const std::vector<ff_node*>& prevLocalWorkers, bool prevLevelSquareBox){
         if (channels.empty()) return n;
         if (n->isMultiOutput())
-            return new ff_comb(new CollectorAdapter2(new ForwarderNode(n), channels, prevLocalWorkers, prevLevelSquareBox, true), n, true, false);
-        return new CollectorAdapter2(n, channels, prevLocalWorkers, prevLevelSquareBox);
+            return skipFirstPopIfFeedbackOnly(new ff_comb(new CollectorAdapter2(new ForwarderNode(n), channels, prevLocalWorkers, prevLevelSquareBox, true), n, true, false), channels);
+        return skipFirstPopIfFeedbackOnly(new CollectorAdapter2(n, channels, prevLocalWorkers, prevLevelSquareBox), channels);
         //return new ff_comb(new CollectorAdapter2(n, channels, prevLocalWorkers), new ForwarderMoNode,  true, true);
     }
 
@@ -218,12 +231,12 @@ class dGroup : public ff::ff_farm {
             return new EmitterAdapter2(n, channels.second, nextLocalWorkers, nextLevelSquareBox, true);
         }
         if (channels.second.empty())
-            return /*new ff_comb(*/new CollectorAdapter2(n, channels.first, prevLocalWorkers, prevLevelSquareBox)/*, new ForwarderMoNode, true, true)*/;
+            return skipFirstPopIfFeedbackOnly(/*new ff_comb(*/new CollectorAdapter2(n, channels.first, prevLocalWorkers, prevLevelSquareBox)/*, new ForwarderMoNode, true, true)*/, channels.first);
 
         if (n->isMultiInput()){
-            return new ff_comb(new CollectorAdapter2(n, channels.first, prevLocalWorkers, prevLevelSquareBox), new EmitterAdapter2(new ForwarderNode(n), channels.second, nextLocalWorkers, nextLevelSquareBox,  false, true), true, true);
+            return skipFirstPopIfFeedbackOnly(new ff_comb(new CollectorAdapter2(n, channels.first, prevLocalWorkers, prevLevelSquareBox), new EmitterAdapter2(new ForwarderNode(n), channels.second, nextLocalWorkers, nextLevelSquareBox,  false, true), true, true), channels.first);
         }
-        return new ff_comb(new CollectorAdapter2(new ForwarderNode(n), channels.first, prevLocalWorkers, prevLevelSquareBox, true), new EmitterAdapter2(n, channels.second, nextLocalWorkers, nextLevelSquareBox), true, true);
+        return skipFirstPopIfFeedbackOnly(new ff_comb(new CollectorAdapter2(new ForwarderNode(n), channels.first, prevLocalWorkers, prevLevelSquareBox, true), new EmitterAdapter2(n, channels.second, nextLocalWorkers, nextLevelSquareBox), true, true), channels.first);
     }
 
 public:
@@ -357,7 +370,14 @@ public:
             }
             // check if there is a feedback internally
 
-            if (ir.groupWrappedAround) rootA2A->wrap_around();
+            if (ir.groupWrappedAround) {
+                rootA2A->wrap_around();
+                // Without ingress connections the level-0 nodes have no forward input: their only
+                // input is this internal feedback, so they are sources and must be activated once
+                // with nullptr, as ff_a2a::skipfirstpop does when the all-to-all runs as the first
+                // stage locally. Inside the group the all-to-all runs with skip_init.
+                if (ir.ingressRemoteConnectionsGroupsName.empty()) rootA2A->skipfirstpop(true);
+            }
 
             this->add_workers({rootA2A});
             this->cleanup_workers(true);
