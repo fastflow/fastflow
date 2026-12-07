@@ -128,7 +128,9 @@ public:
 		}
 	}
 
-    bool forward(void* task, int destination, bool ret = false){
+    bool forward(void* task, int destination, bool ret = false,
+                 unsigned long retry = ((unsigned long)-1),
+                 unsigned long ticks = ff_node::TICKS2WAIT){
 		if (task == EOS){
 			// Keep local-only workers from generating remote logical EOS: the
 			// sender has no destination set for them and the extra control
@@ -155,7 +157,7 @@ public:
 
 			message2_t* msg = nullptr;
 			bool datacopied = true;
-			do {
+			for (unsigned long round = 0; round < retry; ++round) {
 				for(size_t i = 0; i < localDest.size(); i++){
 					const int idx = (nextDestination + 1 + i) % localDest.size();
 					if (ff_send_out_to(task, localDest[idx], 1)){ // non blcking ff_send_out_to, we try just once                                                         
@@ -182,14 +184,21 @@ public:
 						return true;
 					}
 				}
-			} while(1);
+				if (round + 1 < retry) {
+					this->losetime_out(ticks);
+				}
+			}
+			if (msg) {
+				if (!datacopied) msg->cleanup = false;
+				MessageAllocator::releaseMessage(msg);
+			}
+			return false;
 
 		} else {
 			
 			auto& chInfo = outMap[destination];
 			if (chInfo.localIndex != -1){
-				ff_send_out_to(task, chInfo.localIndex);
-				return true;
+				return ff_send_out_to(task, chInfo.localIndex, retry, ticks);
 			}
 			// A local channel without a local output index means that the
 			// group wiring missed a local boundary node. Do not let it fall
@@ -206,7 +215,11 @@ public:
 
 			bool datacopied = this->n->serializeF(task, msg);
 			msg->cleanup = true;
-			ff_send_out_to(msg, this->get_num_outchannels() - 1); // send to the routing worker
+			if (!ff_send_out_to(msg, this->get_num_outchannels() - 1, retry, ticks)) { // send to the routing worker
+				if (!datacopied) msg->cleanup = false;
+				MessageAllocator::releaseMessage(msg);
+				return false;
+			}
 			if (datacopied) this->n->freetaskF(task);
 			return true;
 		}
@@ -221,7 +234,7 @@ public:
 	static inline bool ff_send_out_to_cbk(void* task, int id,
 										  unsigned long retry,
 										  unsigned long ticks, void* obj) {
-        return ((EmitterAdapter2*)obj)->forward(task, id);
+        return ((EmitterAdapter2*)obj)->forward(task, id, false, retry, ticks);
 	}
 };
 
