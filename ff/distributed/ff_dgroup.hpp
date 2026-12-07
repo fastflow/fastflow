@@ -206,6 +206,16 @@ class dGroup : public ff::ff_farm {
         //return new ff_comb(new CollectorAdapter2(n, channels, prevLocalWorkers), new ForwarderMoNode,  true, true);
     }
 
+    // With neos 1 a farm's gatherer notifies its collector at every worker EOS, while
+    // EmitterAdapter2 sends the logical EOS to the remote groups at its first notification: the
+    // items of the other workers would follow that EOS and be dropped by the receiving group.
+    // Expecting one EOS per worker makes the gatherer notify the wrapper once, after all of them.
+    static inline void notifyFarmCollectorOnce(ff_node* parent, ff_node* collector, ff_node* wrapper) {
+        if (wrapper == collector || !parent->isFarm()) return;
+        ff_farm* farm = reinterpret_cast<ff_farm*>(parent);
+        if (farm->getCollector() == collector) wrapper->set_neos(farm->getNWorkers());
+    }
+
     static inline ff_node* buildWrapperEmitter(ff_node* n, EgressChannels_t& channels, const std::vector<ff_node*>& nextLocalWorkers, bool nextLevelSquareBox){
         if (channels.empty()) return n;
         if (n->isMultiInput()) 
@@ -270,6 +280,7 @@ public:
                             ff_node* outParent = getBB(n, out);
                             if (outParent){
                                 ff_node* wrapper = buildWrapperEmitter(out, ir.channelsDictionary[out].second, nextLocalWorkers, true);
+                                notifyFarmCollectorOnce(outParent, out, wrapper);
                                 outParent->change_node(out, wrapper, true, false);
                             }
                         }
@@ -320,6 +331,7 @@ public:
                                     // adapter too, otherwise downstream collectors
                                     // receive only real EOS and miss logical EOS.
                                     ff_node* wrapper = buildWrapperEmitter(out, ir.channelsDictionary[out].second, nextLocalWorkers, nextLevelSquareBox);
+                                    notifyFarmCollectorOnce(outParent, out, wrapper);
                                     outParent->change_node(out, wrapper, true, false);
                                 }
                             }
