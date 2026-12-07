@@ -99,7 +99,10 @@ public:
 			outMap.emplace_back(std::get<0>(t)->mioID, std::get<1>(t), std::get<2>(t), indexOfLocalPlacement);
 		}
 		
-		pyhsicalNextLocalWorkers.back()->change_inputqueuesize(1, oldsz);
+		// Without a routing box the last output is an ordinary local edge,
+		// possibly the return path of a wrapped all-to-all.
+		if (nextLevelSquareBox)
+			pyhsicalNextLocalWorkers.back()->change_inputqueuesize(1, oldsz);
 		
 
 		return n->svc_init();
