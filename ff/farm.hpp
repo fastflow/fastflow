@@ -1000,7 +1000,9 @@ public:
     int change_emitter(T *e, bool cleanup=false) {
         if (emitter==nullptr) return add_emitter(e);
         if (emitter_cleanup) {
-            delete emitter;
+            // The replacement may wrap the old emitter, as a DFF ingress wrapper does:
+            // keep it alive until the farm is destroyed, as change_node does for workers.
+            internalSupportNodes.push_back(emitter);
             emitter_cleanup=false;
         }
         lb->reset_filter();
@@ -1012,7 +1014,9 @@ public:
     int change_emitter(const T& e, bool cleanup=false) {
         if (emitter==nullptr) return add_emitter(e);
         if (emitter_cleanup) {
-            delete emitter;
+            // The replacement may wrap the old emitter, as a DFF ingress wrapper does:
+            // keep it alive until the farm is destroyed, as change_node does for workers.
+            internalSupportNodes.push_back(emitter);
             emitter_cleanup=false;
         }
         lb->reset_filter();
@@ -1033,7 +1037,9 @@ public:
 
         if (collector && !collector_removed && collector == old) {
             if (collector_cleanup) {
-                delete collector;
+                // The replacement may wrap the old collector, as a DFF egress wrapper does:
+                // keep it alive until the farm is destroyed, as for the workers below.
+                internalSupportNodes.push_back(collector);
                 collector_cleanup=false;
             }
             gt->reset_filter();
