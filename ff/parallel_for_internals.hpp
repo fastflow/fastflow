@@ -696,7 +696,7 @@ public:
             _maxid = (std::max_element(data.begin(),data.end(),data_cmp) - data.begin());
         else _maxid = maxid;
     L2:
-        ntask  = data[_maxid].ntask.load(std::memory_order_relaxed);
+        ntask  = data[_maxid].ntask.load(std::memory_order_acquire);
         if (ntask>0) { 
             if (_maxid != maxid) maxid.store(_maxid, std::memory_order_release);
             if (ntask<=3) { id = _maxid; goto L1; }
